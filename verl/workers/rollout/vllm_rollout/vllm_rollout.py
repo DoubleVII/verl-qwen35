@@ -41,6 +41,7 @@ from verl.utils.device import is_support_ipc
 from verl.workers.config import HFModelConfig, RolloutConfig
 from verl.workers.rollout.base import BaseRollout
 from verl.workers.rollout.vllm_rollout.bucketed_weight_transfer import BucketedWeightSender
+from verl.workers.rollout.vllm_rollout.utils import build_zmq_handle
 
 logger = logging.getLogger(__file__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "INFO"))
@@ -133,12 +134,14 @@ class ServerAdapter(BaseRollout):
         # when CUDA_VISIBLE_DEVICES differs between processes (common on ROCm/AMD).
         # Must use node-local rank (not rollout_rank) so it matches vLLM worker's
         # local_rank on every node. Include replica_rank to avoid collisions when
-        # multiple replicas share a node, and the Ray job id so two independent
-        # verl jobs on the same host (or a new run after a crashed one with a
-        # stale socket file) cannot collide on the shared /tmp namespace.
+        # multiple replicas share a node. Ray job ids are only unique within a
+        # cluster, so include the node id to distinguish independent local Ray
+        # clusters sharing the host's /tmp namespace.
         local_rank = self.rollout_rank % local_world_size
-        job_id = ray.get_runtime_context().get_job_id()
-        self.zmq_handle = f"ipc:///tmp/rl-colocate-zmq-{job_id}-replica-{self.replica_rank}-rank-{local_rank}.sock"
+        runtime_context = ray.get_runtime_context()
+        self.zmq_handle = build_zmq_handle(
+            runtime_context.get_node_id(), runtime_context.get_job_id(), self.replica_rank, local_rank
+        )
 
         self.use_shm = not is_support_ipc()
         self._delta_weight_transfer_engine_initialized = False

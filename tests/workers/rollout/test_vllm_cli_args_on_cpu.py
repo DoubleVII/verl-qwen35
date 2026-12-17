@@ -249,11 +249,12 @@ class TestVllmColocateZmqHandle:
             ),
         )
         monkeypatch.setenv("VERL_REPLICA_RANK", "2")
+        monkeypatch.setenv("VERL_RAY_NODE_ID", "node-abcdef123456789")
         monkeypatch.setenv("VERL_RAY_JOB_ID", "job-123")
 
         handle = vLLMColocateWorkerExtension._get_zmq_handle(worker)
 
-        assert handle == "ipc:///tmp/rl-colocate-zmq-job-123-replica-2-rank-3.sock"
+        assert handle == "ipc:///tmp/rl-colocate-zmq-node-abcdef1-job-123-replica-2-rank-3.sock"
 
 
 if __name__ == "__main__":

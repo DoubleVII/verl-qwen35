@@ -44,6 +44,15 @@ VLLM_LORA_PATH = "simon_lora_path"
 VLLM_ASCEND_REQUIRED_ENV_VARS = {"VLLM_ALL2ALL_BACKEND": "flashinfer_all2allv", "VLLM_ASCEND_ENABLE_NZ": "0"}
 
 
+def build_zmq_handle(node_id: str, job_id: str, replica_rank: int | str, trainer_rank: int | str) -> str:
+    """Build a node-local IPC endpoint unique across independent Ray clusters."""
+    node_namespace = str(node_id)[:12]
+    return (
+        f"ipc:///tmp/rl-colocate-zmq-{node_namespace}-{job_id}"
+        f"-replica-{replica_rank}-rank-{trainer_rank}.sock"
+    )
+
+
 def _resolve_vllm_weight_sync_local_rank(worker_local_rank: int, parallel_config: Any) -> int:
     worker_local_rank = int(worker_local_rank)
     if parallel_config is None:
@@ -409,19 +418,20 @@ class vLLMColocateWorkerExtension:
     def _get_zmq_handle(self) -> str:
         """Get ZMQ handle for communication.
 
-        Uses Ray job id + replica_rank + rollout-local rank to match the sender
-        side and avoid cross-job collisions on shared hosts.
+        Uses Ray node id + job id + replica_rank + rollout-local rank to match
+        the sender side and avoid collisions between independent Ray clusters.
         In PD mode, each engine actor's local ranks start at 0; the optional
         VERL_ZMQ_BASE_TRAINER_RANK offset maps them back to trainer ranks.
         """
         replica_rank = os.environ.get("VERL_REPLICA_RANK", "0")
+        node_id = os.environ.get("VERL_RAY_NODE_ID", "0")
         job_id = os.environ.get("VERL_RAY_JOB_ID", "0")
         vllm_config = getattr(self.model_runner, "vllm_config", None)
         parallel_config = getattr(vllm_config, "parallel_config", None)
         local_rank = _resolve_vllm_weight_sync_local_rank(self.local_rank, parallel_config)
         trainer_rank_base = os.environ.get("VERL_ZMQ_BASE_TRAINER_RANK")
         trainer_rank = int(trainer_rank_base) + local_rank if trainer_rank_base is not None else local_rank
-        return f"ipc:///tmp/rl-colocate-zmq-{job_id}-replica-{replica_rank}-rank-{trainer_rank}.sock"
+        return build_zmq_handle(node_id, job_id, replica_rank, trainer_rank)
 
     def update_verl_delta_weights(self, update_info: dict) -> None:
         """Add this worker's IPC endpoint and forward the delta update to vLLM."""
